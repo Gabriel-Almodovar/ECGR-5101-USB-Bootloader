@@ -19,6 +19,8 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "usb_device.h"
+#include "usbd_core.h"
+#include "boot_jump.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -51,6 +53,7 @@ UART_HandleTypeDef hlpuart1;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_LPUART1_UART_Init(void);
+static void Boot_LaunchApplication(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -80,6 +83,12 @@ int main(void)
 
   while (1)
   {
+    if ((HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET) &&
+        Boot_IsApplicationValid())
+    {
+      Boot_LaunchApplication();
+    }
+
     /* TODO (Requirement 1, continued): Incoming USB bytes do not show up here
        automatically - they arrive in CDC_Receive_FS(), inside
        USB_DEVICE/App/usbd_cdc_if.c, which CubeMX already generated for you.
@@ -100,6 +109,19 @@ int main(void)
        branch to the application's reset handler at 0x08010000 - this does
        not require a completed firmware transfer first. */
   }
+}
+
+static void Boot_LaunchApplication(void)
+{
+  extern USBD_HandleTypeDef hUsbDeviceFS;
+
+  Boot_PrepareForApplicationJump();
+
+  (void)USBD_Stop(&hUsbDeviceFS);
+  (void)USBD_DeInit(&hUsbDeviceFS);
+  (void)HAL_UART_DeInit(&hlpuart1);
+
+  Boot_JumpToApplication();
 }
 
 /**
