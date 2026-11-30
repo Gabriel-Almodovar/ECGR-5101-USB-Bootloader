@@ -111,11 +111,13 @@ static void Boot_LaunchApplication(void)
 {
   extern USBD_HandleTypeDef hUsbDeviceFS;
 
-  Boot_PrepareForApplicationJump();
-
   (void)USBD_Stop(&hUsbDeviceFS);
   (void)USBD_DeInit(&hUsbDeviceFS);
   (void)HAL_UART_DeInit(&hlpuart1);
+  (void)HAL_RCC_DeInit();
+
+  /* HAL_RCC_DeInit uses the HAL tick, so stop SysTick only after this point. */
+  Boot_PrepareForApplicationJump();
 
   Boot_JumpToApplication();
 }
