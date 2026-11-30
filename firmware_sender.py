@@ -44,7 +44,7 @@ def send_packet(pkt, this_pkt_id):
     while len(response_buf) < expected_len:
         response_buf += ser.read_all()
 
-    print(f"[+] Received {"ACK" if response_buf[-1] else "NACK"} for {pkt_id}")
+    print(f"[+] Received {'ACK' if response_buf[-1] else 'NACK'} for {pkt_id}")
 
     if not response_buf[-1] or pkt_id != this_pkt_id:
         print(f"[-] NACK received; retrying")

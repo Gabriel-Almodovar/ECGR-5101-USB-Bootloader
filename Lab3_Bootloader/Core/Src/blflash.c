@@ -19,7 +19,7 @@ int erase_flash(uint8_t *start_addr, uint32_t length) {
     uint32_t pages_per_bank = FLASH_BANK_SIZE / FLASH_PAGE_SIZE;
     uint32_t bank1_end = (end_page < pages_per_bank) ? end_page : pages_per_bank;
     uint32_t bank2_pages = (end_page < pages_per_bank) ? 0 : (end_page - pages_per_bank);
-    uint32_t first_page = ((uint32_t)start_addr - FLASH_BASE) / FLASH_PAGE_SIZE + 1;
+    uint32_t first_page = ((uint32_t)start_addr - FLASH_BASE) / FLASH_PAGE_SIZE;
     uint32_t bank1_pages = bank1_end - first_page;
 
     __disable_irq();
@@ -68,7 +68,7 @@ __RAM_FUNC int write_flash(uint8_t *start_addr, uint8_t *source, uint32_t length
     HAL_FLASH_Unlock();
 
     for (uint32_t i = 0; i < length; i += 8) {
-        HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, (uint32_t)start_addr + i, *(uint32_t*)(source + i));
+        HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, (uint32_t)start_addr + i, *(uint64_t*)(source + i));
     }
 
     HAL_FLASH_Lock();
