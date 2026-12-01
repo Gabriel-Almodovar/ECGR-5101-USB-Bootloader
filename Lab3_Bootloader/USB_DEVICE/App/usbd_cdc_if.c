@@ -20,6 +20,8 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "usbd_cdc_if.h"
+#include "blusb.h"
+#include "usbd_def.h"
 
 /* USER CODE BEGIN INCLUDE */
 
@@ -263,7 +265,11 @@ static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
   /* USER CODE BEGIN 6 */
   USBD_CDC_SetRxBuffer(&hUsbDeviceFS, &Buf[0]);
   USBD_CDC_ReceivePacket(&hUsbDeviceFS);
-  return (USBD_OK);
+  if (!process_usb_frame(Buf, *Len)) {
+    return USBD_OK;
+  } else {
+    return USBD_FAIL;
+  }
   /* USER CODE END 6 */
 }
 
