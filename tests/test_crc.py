@@ -36,7 +36,8 @@ GCC = shutil.which("gcc")
 def build(out_dir, name, sources):
     exe = os.path.join(out_dir, name + (".exe" if os.name == "nt" else ""))
     # stubs come first so their blflash.h / usbd_cdc_if.h replace the real ones
-    cmd = [GCC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+    # These tests send plain images; tests/test_encrypted_update.py covers encryption
+    cmd = [GCC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-DFW_ENCRYPTED_UPDATES=0",
            "-I", os.path.join(TESTS, "stubs"), "-I", os.path.join(BL, "Inc"),
            "-o", exe] + sources
     subprocess.run(cmd, check=True)

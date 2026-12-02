@@ -6,6 +6,13 @@
 #define USB_BUF_SIZE 1024
 #define CHUNK_SIZE 40
 
+// 1 = only accept encrypted images (Bonus A): packet 0 carries the fw_crypto
+// header, firmware starts at packet 1 and is decrypted before it is written.
+// Must match ENCRYPT in firmware_sender.py.
+#ifndef FW_ENCRYPTED_UPDATES
+#define FW_ENCRYPTED_UPDATES 1
+#endif
+
 // Value of the ack byte in each tx_packet_t
 #define ACK_NACK      0 // Packet rejected (bad header, bad chunk CRC, out of order); host should resend it
 #define ACK_OK        1 // Packet accepted
