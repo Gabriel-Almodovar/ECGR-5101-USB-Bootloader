@@ -10,6 +10,10 @@ MAGIC = b"\xDE\xAD\xBE\xEF"
 CHUNK_SIZE = 40
 MAX_RETRIES = 10
 
+# Must match FW_ENCRYPTED_UPDATES in the bootloader's blusb.h.
+# Encryption needs: pip install cryptography
+ENCRYPT = True
+
 # Value of the ack byte in the bootloader's reply (see blusb.h)
 ACK_NACK = 0
 ACK_OK = 1
@@ -29,6 +33,23 @@ def gen_packet(chunk, pkt_id, payload_crc, payload_size, offset):
     pkt += offset.to_bytes(4, "little")
     pkt += chunk
     return pkt
+
+def build_packets(firmware_data, encrypt=ENCRYPT):
+    # With encryption, packet 0 carries the fw_crypto header (padded to one
+    # chunk) and the encrypted image follows from packet 1. The image CRC still
+    # covers the plaintext, since that is what the bootloader writes to flash.
+    payload_crc = calc_crc(firmware_data)
+    payload_size = len(firmware_data)
+    chunks = []
+    if encrypt:
+        import fw_crypto
+        header, data = fw_crypto.encrypt_image(firmware_data, *fw_crypto.load_keys())
+        chunks.append(header.ljust(CHUNK_SIZE, b"\x00"))
+    else:
+        data = firmware_data
+    chunks += [data[off:off + CHUNK_SIZE] for off in range(0, len(data), CHUNK_SIZE)]
+    return [gen_packet(chunk, pkt_id, payload_crc, payload_size, pkt_id * CHUNK_SIZE)
+            for pkt_id, chunk in enumerate(chunks)]
 
 def send_packet(ser, pkt, this_pkt_id):
     # Sends one packet until the bootloader accepts it; returns the ack byte
@@ -73,27 +94,21 @@ def main():
     with open(BIN_PATH, "rb") as file:
         firmware_data = file.read()
 
-    payload_crc = calc_crc(firmware_data)
-    payload_size = len(firmware_data)
-    print(f"Firmware: {payload_size} bytes, CRC-32 0x{payload_crc:08X}")
+    pkts = build_packets(firmware_data)
+    print(f"Firmware: {len(firmware_data)} bytes, CRC-32 0x{calc_crc(firmware_data):08X}, "
+          f"{'encrypted, ' if ENCRYPT else ''}{len(pkts)} packets")
 
     ser = serial.Serial(port=COM_PORT, baudrate=115200, timeout=60)
     print(f"Connected to {ser.name}")
 
     ack = ACK_NACK
-    pkt_id = 0
-    for offset in range(0, len(firmware_data), CHUNK_SIZE):
-        chunk_len = CHUNK_SIZE
-        if len(firmware_data) - offset < CHUNK_SIZE:
-            chunk_len = len(firmware_data) - offset
-        pkt = gen_packet(firmware_data[offset:offset + chunk_len], pkt_id, payload_crc, payload_size, offset)
+    for pkt_id, pkt in enumerate(pkts):
         ack = send_packet(ser, pkt, pkt_id)
-        pkt_id += 1
 
     ser.close()
 
     if ack == ACK_IMAGE_BAD:
-        sys.exit("[-] Bootloader reports the CRC of the flashed image does not match; it will not launch it. Run the script again.")
+        sys.exit("[-] Bootloader rejected the flashed image (CRC or encryption tag mismatch); it will not launch it. Run the script again.")
     print("[+] Update complete; image CRC verified by the bootloader")
 
 if __name__ == "__main__":
