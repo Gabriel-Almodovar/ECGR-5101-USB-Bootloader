@@ -1,6 +1,7 @@
 #include "blusb.h"
 #include "blcrc.h"
 #include "blflash.h"
+#include "fw_crypto.h"
 #include "usbd_cdc_if.h"
 #include <stdint.h>
 #include <string.h>
@@ -14,6 +15,32 @@ uint16_t next_packet;
 volatile update_state_t update_state = UPDATE_IDLE;
 
 const uint8_t MAGIC_BYTES[] = {0xDE, 0xAD, 0xBE, 0xEF};
+
+#if FW_ENCRYPTED_UPDATES
+static FwCrypto_Header fw_header;
+
+// Packet 0 carries the encryption header instead of firmware. Check its CRC
+// and the header before init_session() erases anything.
+static int start_encrypted_session(rx_packet_t *pkt, uint32_t content_length) {
+    if (!validate_crc_checksum(pkt->content, content_length, pkt->crc_checksum)) {
+        return 1;
+    }
+    if (!FwCrypto_ParseHeader(pkt->content, content_length, &fw_header) ||
+        fw_header.imageLength != pkt->total_length) {
+        return 1; // Not an encrypted image, or the header doesn't match the packets
+    }
+    FwCrypto_Start(&fw_header);
+    return 0;
+}
+#endif
+
+// The finished image failed its check. Erase the app's first page (its vector
+// table) so Boot_IsApplicationValid() rejects it, even after a reset.
+static int reject_image(void) {
+    update_state = UPDATE_FAILED;
+    erase_app_flash(1);
+    return ACK_IMAGE_BAD;
+}
 
 int init_session(rx_packet_t *pkt) {
     bytes_written = 0;
@@ -56,7 +83,18 @@ int parse_packet(rx_packet_t *pkt, uint32_t len, tx_packet_t *ack_pkt) {
         return ACK_NACK;
     }
 
+    uint32_t content_length = (uint32_t)(pkt->header.length) - offsetof(rx_packet_t, content);
+
+    if (content_length > CHUNK_SIZE) {
+        return ACK_NACK;
+    }
+
     if (pkt->header.pkt_id == 0) {
+#if FW_ENCRYPTED_UPDATES
+        if (start_encrypted_session(pkt, content_length)) {
+            return ACK_NACK;
+        }
+#endif
         if (init_session(pkt)) {
             return ACK_NACK; // Image too big for the app region, or erase failed
         }
@@ -75,28 +113,41 @@ int parse_packet(rx_packet_t *pkt, uint32_t len, tx_packet_t *ack_pkt) {
         return ACK_NACK;
     }
 
-    uint32_t content_length = (uint32_t)(pkt->header.length) - offsetof(rx_packet_t, content);
-
-    if (content_length > CHUNK_SIZE) {
-        return ACK_NACK;
-    }
     if (!validate_crc_checksum(pkt->content, content_length, pkt->crc_checksum)) {
         return ACK_NACK;
     }
 
-    write_flash((uint8_t*)(APP_FLASH_START + pkt->offset), pkt->content, content_length);
+#if FW_ENCRYPTED_UPDATES
+    if (pkt->header.pkt_id == 0) {
+        next_packet++; // Header packet: nothing to write
+        return ACK_OK;
+    }
+    // Firmware starts at packet 1, so its flash offset is one chunk behind the
+    // packet's offset. Decrypt in place, after the chunk CRC passed.
+    uint32_t flash_offset = pkt->offset - CHUNK_SIZE;
+    FwCrypto_DecryptAt(flash_offset, pkt->content, content_length);
+#else
+    uint32_t flash_offset = pkt->offset;
+#endif
+
+    write_flash((uint8_t*)(APP_FLASH_START + flash_offset), pkt->content, content_length);
     bytes_written += content_length;
     next_packet++;
 
     if (bytes_written == pkt->total_length) {
         // Last packet: check the CRC of what actually ended up in flash, not
         // of what we received, so a bad flash write is caught too.
-        if (validate_crc_checksum((uint8_t*)APP_FLASH_START, pkt->total_length, pkt->total_crc_checksum)) {
-            update_state = UPDATE_COMPLETE;
-        } else {
-            update_state = UPDATE_FAILED;
-            return ACK_IMAGE_BAD;
+        if (!validate_crc_checksum((uint8_t*)APP_FLASH_START, pkt->total_length, pkt->total_crc_checksum)) {
+            return reject_image();
         }
+#if FW_ENCRYPTED_UPDATES
+        // The CRC only catches accidents; the tag proves the image was made
+        // with our key and not altered.
+        if (!FwCrypto_VerifyImage(&fw_header, (const uint8_t*)APP_FLASH_START)) {
+            return reject_image();
+        }
+#endif
+        update_state = UPDATE_COMPLETE;
     }
 
     return ACK_OK;
