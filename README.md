@@ -2,7 +2,7 @@
 
 ## Video Demonstration
 
-- https://youtube.com/shorts/0GEtx3ZQxck?si=V4YRIZr1XlWQXLBl
+- https://youtube.com/shorts/SdUrrhTnomQ
 
 USB firmware bootloader for the STM32 NUCLEO-L496ZG-P.
 
