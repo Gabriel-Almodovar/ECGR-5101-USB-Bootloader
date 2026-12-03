@@ -22,6 +22,10 @@ cmake-build-*/
 *.lst
 *.hex
 *.bin
+*.enc
+
+# Checked-in demonstration image for the USB bootloader assignment.
+!Lab3_Application/alternate_red/Lab3_Application_Red.bin
 
 # ------------------------------------------------------------
 # Computer-specific IDE and workspace data
@@ -36,6 +40,7 @@ cmake-build-*/
 # ------------------------------------------------------------
 # Operating-system and editor temporary files
 # ------------------------------------------------------------
+__pycache__/
 .DS_Store
 Thumbs.db
 Desktop.ini

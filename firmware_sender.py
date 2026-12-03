@@ -1,14 +1,19 @@
 import sys
+import time
 import zlib
 
-import serial
+try:
+    import serial
+except ImportError:  # The packet-building helpers can still be used by host tests.
+    serial = None
 
-COM_PORT = "COM4"
+COM_PORT = "/dev/ttyACM0"
 BIN_PATH = "./Lab3_Application/build/Debug/Lab3_Application.bin"
 
 MAGIC = b"\xDE\xAD\xBE\xEF"
 CHUNK_SIZE = 40
 MAX_RETRIES = 10
+AUTO_LAUNCH_DELAY_SECONDS = 10
 
 # Must match FW_ENCRYPTED_UPDATES in the bootloader's blusb.h.
 # Encryption needs: pip install cryptography
@@ -91,6 +96,9 @@ def send_packet(ser, pkt, this_pkt_id):
     sys.exit(f"[-] Packet {this_pkt_id} failed {MAX_RETRIES} times; giving up")
 
 def main():
+    if serial is None:
+        sys.exit("[-] pyserial is required to send firmware; install it with: pip install pyserial")
+
     with open(BIN_PATH, "rb") as file:
         firmware_data = file.read()
 
@@ -100,6 +108,7 @@ def main():
 
     ser = serial.Serial(port=COM_PORT, baudrate=115200, timeout=60)
     print(f"Connected to {ser.name}")
+    print("[BOOT] USB bootloader update session active")
 
     ack = ACK_NACK
     for pkt_id, pkt in enumerate(pkts):
@@ -110,6 +119,12 @@ def main():
     if ack == ACK_IMAGE_BAD:
         sys.exit("[-] Bootloader rejected the flashed image (CRC or encryption tag mismatch); it will not launch it. Run the script again.")
     print("[+] Update complete; image CRC verified by the bootloader")
+
+    for seconds_remaining in range(AUTO_LAUNCH_DELAY_SECONDS, 0, -1):
+        print(f"[BOOT] Application launches in {seconds_remaining} second"
+              f"{'s' if seconds_remaining != 1 else ''}")
+        time.sleep(1)
+    print("[BOOT] Launching application now")
 
 if __name__ == "__main__":
     main()

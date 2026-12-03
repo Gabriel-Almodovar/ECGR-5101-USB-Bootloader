@@ -20,8 +20,12 @@
 #include "main.h"
 #include "usb_device.h"
 #include "usbd_core.h"
+#include "blusb.h"
 #include "boot_jump.h"
 #include "boot_launch_policy.h"
+
+#include <stdio.h>
+#include <stdbool.h>
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -55,12 +59,126 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_LPUART1_UART_Init(void);
 static void Boot_LaunchApplication(void);
+static void Boot_UpdateHeartbeat(void);
+static void Boot_ReportStatus(bool applicationIsValid, bool userButtonPressed,
+                              bool updateInProgress);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+#define BOOT_LED_HEARTBEAT_PERIOD_MS (50U)
+
+/* Redirect printf() to the NUCLEO board's ST-LINK virtual COM port. */
+int __io_putchar(int ch)
+{
+  uint8_t byte = (uint8_t)ch;
+
+  if (HAL_UART_Transmit(&hlpuart1, &byte, 1U, 100U) != HAL_OK)
+  {
+    return -1;
+  }
+
+  return ch;
+}
+
+static void Boot_UpdateHeartbeat(void)
+{
+  static uint32_t lastToggleMs;
+  const uint32_t nowMs = HAL_GetTick();
+
+  if ((uint32_t)(nowMs - lastToggleMs) >= BOOT_LED_HEARTBEAT_PERIOD_MS)
+  {
+    HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+    lastToggleMs = nowMs;
+  }
+}
+
+static void Boot_ReportStatus(bool applicationIsValid, bool userButtonPressed,
+                              bool updateInProgress)
+{
+  static bool bannerPrinted;
+  static bool noApplicationPrinted;
+  static bool buttonPrinted;
+  static uint32_t lastCountdown = UINT32_MAX;
+  static update_state_t lastUpdateState = (update_state_t)UINT32_MAX;
+
+  if (!bannerPrinted)
+  {
+    printf("\r\n[BOOT] USB bootloader active\r\n");
+    printf("[BOOT] Blue LED heartbeat enabled\r\n");
+    bannerPrinted = true;
+  }
+
+  if (lastUpdateState != update_state)
+  {
+    switch (update_state)
+    {
+      case UPDATE_IN_PROGRESS:
+        printf("[BOOT] Firmware update in progress; application launch paused\r\n");
+        break;
+      case UPDATE_COMPLETE:
+        printf("[BOOT] Firmware update verified; restarting launch countdown\r\n");
+        break;
+      case UPDATE_FAILED:
+        printf("[BOOT] Firmware update failed; application launch blocked\r\n");
+        break;
+      case UPDATE_IDLE:
+      default:
+        break;
+    }
+
+    lastUpdateState = update_state;
+    lastCountdown = UINT32_MAX;
+  }
+
+  if (updateInProgress)
+  {
+    return;
+  }
+
+  if (!applicationIsValid)
+  {
+    if (!noApplicationPrinted)
+    {
+      printf("[BOOT] No valid application found; staying in bootloader\r\n");
+      noApplicationPrinted = true;
+    }
+    return;
+  }
+
+  noApplicationPrinted = false;
+
+  if (userButtonPressed)
+  {
+    if (!buttonPrinted)
+    {
+      printf("[BOOT] User button pressed; launching application now\r\n");
+      buttonPrinted = true;
+    }
+    return;
+  }
+
+  buttonPrinted = false;
+
+  const uint32_t secondsRemaining = Boot_LaunchPolicy_GetRemainingSeconds();
+  if (secondsRemaining != lastCountdown)
+  {
+    if (secondsRemaining == 0U)
+    {
+      printf("[BOOT] Launching application now\r\n");
+    }
+    else
+    {
+      printf("[BOOT] Application launches in %lu second%s\r\n",
+             (unsigned long)secondsRemaining,
+             (secondsRemaining == 1U) ? "" : "s");
+    }
+    lastCountdown = secondsRemaining;
+  }
+}
 
 /* USER CODE END 0 */
 
@@ -82,27 +200,23 @@ int main(void)
   {
     const bool userButtonPressed =
         HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET;
+    const bool updateInProgress =
+        (update_state == UPDATE_IN_PROGRESS) ||
+        (update_state == UPDATE_FAILED);
+
+    /* USB receives are handled by CDC_Receive_FS(). Reflect their state in
+       the policy every loop so an incomplete or failed image can never be
+       launched accidentally. A verified image clears the guard and starts a
+       fresh launch window. */
+    Boot_LaunchPolicy_SetUpdateInProgress(updateInProgress);
+    Boot_UpdateHeartbeat();
+    Boot_ReportStatus(Boot_IsApplicationValid(), userButtonPressed,
+                      updateInProgress);
 
     if (Boot_LaunchPolicy_ShouldLaunch(Boot_IsApplicationValid(), userButtonPressed))
     {
       Boot_LaunchApplication();
     }
-
-    /* TODO (Requirement 1, continued): Incoming USB bytes do not show up here
-       automatically - they arrive in CDC_Receive_FS(), inside
-       USB_DEVICE/App/usbd_cdc_if.c, which CubeMX already generated for you.
-       You will need a way to get bytes from that callback into this loop
-       (for example, a shared buffer and a flag), or do your flash
-       programming directly from within that callback instead. Either way,
-       figure out how you'll recognize when the full image has arrived.
-       Set Boot_LaunchPolicy_SetUpdateInProgress(true) after accepting START,
-       and set it false only after the complete firmware CRC passes. */
-
-    /* TODO (Requirement 2): Once you have erased the application's flash
-       region and accumulated a full aligned double word of incoming bytes,
-       unlock the flash controller and program that double word starting at
-       0x08010000. Repeat until the entire image has been written, then lock
-       the flash controller again. */
 
   }
 }
@@ -110,6 +224,8 @@ int main(void)
 static void Boot_LaunchApplication(void)
 {
   extern USBD_HandleTypeDef hUsbDeviceFS;
+
+  HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_RESET);
 
   (void)USBD_Stop(&hUsbDeviceFS);
   (void)USBD_DeInit(&hUsbDeviceFS);

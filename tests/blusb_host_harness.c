@@ -29,8 +29,13 @@ int erase_app_flash(uint32_t length) {
 // Like real flash: programs whole 8-byte double words, and can only clear bits
 int write_flash(uint8_t *start_addr, uint8_t *source, uint32_t length) {
     for (uint32_t i = 0; i < length; i += 8) {
+        uint32_t remaining = length - i;
+        if (remaining > 8) {
+            remaining = 8;
+        }
         for (int b = 0; b < 8; b++) {
-            start_addr[i + b] &= source[i + b];
+            uint8_t value = (b < (int)remaining) ? source[i + b] : 0xFF;
+            start_addr[i + b] &= value;
         }
     }
     return 0;

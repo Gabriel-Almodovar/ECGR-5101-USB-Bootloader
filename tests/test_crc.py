@@ -130,6 +130,14 @@ class CrcTests(unittest.TestCase):
         self.assertEqual(state, UPDATE_COMPLETE)
         self.assertEqual(flash, image)
 
+    def test_resent_first_packet_after_lost_ack_does_not_restart_session(self):
+        image = bytes(random.Random(8).getrandbits(8) for _ in range(400))
+        pkts = packets_for(image)
+        acks, state, flash = self.run_bootloader([pkts[0], pkts[0]] + pkts[1:])
+        self.assertEqual(acks[1], (0, ACK_OK))
+        self.assertEqual(state, UPDATE_COMPLETE)
+        self.assertEqual(flash, image)
+
     def test_wrong_image_crc_is_reported_and_blocks_launch(self):
         image = bytes(random.Random(5).getrandbits(8) for _ in range(400))
         pkts = packets_for(image, total_crc=calc_crc(image) ^ 0xFFFFFFFF)
